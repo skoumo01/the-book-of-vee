@@ -3,76 +3,80 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ASCII Jellyfish</title>
+<title>The Book of Vee</title>
+<!-- Tab icon. The script redraws it as a PNG for browsers that skip SVG icons. -->
+<link rel="icon" id="favicon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍜</text></svg>">
 <style>
+  /* ---------- page ---------- */
   html, body {
     margin: 0; height: 100%; overflow: hidden;
     background: radial-gradient(ellipse at 50% -10%, #0d2f52 0%, #04121f 55%, #01060c 100%);
   }
-  canvas {
+  #sea {
     display: block; width: 100vw; height: 100vh;
     filter: drop-shadow(0 0 5px rgba(170, 150, 255, .35));
   }
-  .hint {
-    position: fixed; left: 16px; bottom: 12px;
-    font: 12px/1.4 Consolas, Menlo, Monaco, "Droid Sans Mono", "Courier New", monospace;
-    color: rgba(160, 200, 255, .45);
-    user-select: none; pointer-events: none;
-  }
 
-  /* ---------- poem list ---------- */
+  /* ---------- poem list (draggable, see the script) ---------- */
   #poems {
     position: fixed; left: 50%; top: 50%;
-    transform: translate(-50%, -50%);
+    transform: translate(-50%, -50%);           /* centred until it is dragged */
     width: min(420px, 82vw); max-height: 60vh;
     box-sizing: border-box; padding: 16px 18px;
     overflow-y: auto; overscroll-behavior: contain;
-    background: transparent;
-    border: none;
-    border-radius: 10px;
     font: 15px/1.6 Consolas, Menlo, Monaco, "Droid Sans Mono", "Courier New", monospace;
-    /* subtle scrollbar */
-    scrollbar-width: thin;
+    user-select: none; -webkit-user-select: none;
+    touch-action: none;                         /* lets touch screens drag it */
+    scrollbar-width: thin;                      /* subtle scrollbar */
     scrollbar-color: rgba(170, 150, 255, .28) transparent;
   }
   #poems::-webkit-scrollbar { width: 6px; }
   #poems::-webkit-scrollbar-track { background: transparent; }
   #poems::-webkit-scrollbar-thumb { background: rgba(170, 150, 255, .28); border-radius: 3px; }
   #poems::-webkit-scrollbar-thumb:hover { background: rgba(170, 150, 255, .45); }
+
   #poems ul { list-style: none; margin: 0; padding: 0; }
   #poems a {
-    display: block; padding: 4px 8px; border-radius: 5px;
+    display: block; padding: 4px 8px;
+    border: 1px solid transparent; border-radius: 5px;   /* reserved so hover doesn't shift the list */
     color: hsl(300, 70%, 80%); text-decoration: none;
-    /* dark halo keeps the titles readable while the jellyfish passes behind */
-    text-shadow: 0 0 2px #01060c, 0 0 5px #01060c, 0 0 10px #01060c;
-    transition: color .2s, background .2s;
+    text-shadow: 0 0 2px #01060c, 0 0 5px #01060c, 0 0 10px #01060c;  /* readable over the jellyfish */
+    transition: color .2s, background .2s, border-color .2s;
   }
   #poems a::before { content: "> "; opacity: .35; }
   #poems a:hover, #poems a:focus-visible {
-    color: #fff; background: rgba(170, 150, 255, .12); outline: none;
+    color: #bee22d;
+    background: rgba(170, 150, 255, .12);
+    border-color: rgba(190, 226, 45, .35);
+    outline: none;
   }
   #poems .empty { color: rgba(160, 200, 255, .45); padding: 4px 8px; }
+
+  /* ---------- emoji cursors (images are made by the script) ---------- */
+  html, html * { cursor: var(--cursor-normal, auto); }
+  html[data-cursor="chopsticks"], html[data-cursor="chopsticks"] * { cursor: var(--cursor-chopsticks, auto); }
+  html[data-cursor="noodles"],    html[data-cursor="noodles"] *    { cursor: var(--cursor-noodles, auto); }
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
+<canvas id="sea"></canvas>
 <nav id="poems" aria-label="Poems"><ul id="poem-list"></ul></nav>
 
 <script>
+'use strict';
+
 /* =====================================================================
-   POEM LIST
-   - On GitHub Pages (*.github.io) the list is read automatically from
-     the /content folder of your repo, so adding a new .txt file there is
-     all you need to do.
-   - Anywhere else (opening the file locally, a custom domain without
-     GITHUB_REPO set) or if GitHub can't be reached, the POEMS array
-     below is used instead.
-   - Titles come from file names: "3_bluetooth_people.txt" -> "bluetooth people".
-     The leading number only sets the order.
+   SETTINGS
    ===================================================================== */
+
+// Poems.
+// On GitHub Pages (*.github.io) the list is read automatically from the
+// content folder, so adding a .txt file there is enough. Anywhere else, or
+// if GitHub can't be reached, POEMS is used. Titles come from file names:
+// "3_bluetooth_people.txt" -> "bluetooth people" (the number sets the order).
 const CONTENT_DIR   = 'content';
 const GITHUB_REPO   = '';   // optional, e.g. 'your-name/your-repo' (needed for a custom domain)
-const GITHUB_BRANCH = '';   // optional, the branch Pages publishes from if it's not the default one
+const GITHUB_BRANCH = '';   // optional, if Pages publishes from a branch other than the default
 const POEMS = [
   '1_can_we_play_a_game.txt',
   '2_kids.txt',
@@ -82,6 +86,123 @@ const POEMS = [
   '6_not.txt',
 ];
 
+// Emoji.
+const EMOJI = {
+  favicon:    '🍜',
+  normal:     '✨',   // cursor while moving around
+  noodles:    '🍜',   // cursor while clicking or dragging the poem list
+  chopsticks: '🥢',   // cursor over the jellyfish, and while clicking anywhere outside the list
+  fallback:   '⭐',   // replaces any emoji above that a visitor's system can't draw
+};
+
+// Colours the jellyfish (and everything else) turns behind the poem list.
+const BEHIND = {
+  sage:       '#98af92',  // Sage Whisper   - thin tentacles
+  terracotta: '#cd8167',  // Terracotta     - frilly arms
+  honey:      '#e7d487',  // Honey Wheat    - bubbles
+  apricot:    '#e7b487',  // Soft Apricot   - bright parts of the bell
+  almond:     '#c89777',  // Toasted Almond - floating specks
+  lilac:      '#9799c2',  // Lilac Haze     - the bell
+};
+
+// VS Code's default editor fonts: Consolas (Windows), Menlo (macOS), Droid Sans Mono (Linux).
+const FONT = 'Consolas, Menlo, Monaco, "Droid Sans Mono", "Courier New", monospace';
+
+/* ===================================================================== */
+
+const root  = document.documentElement;
+const panel = document.getElementById('poems');
+const isMouse = e => e.pointerType === 'mouse' || e.pointerType === 'pen';
+const onPanel = e => !!(e.target.closest && e.target.closest('#poems'));
+
+
+/* ---------------------------------------------------------------------
+   Emoji images: favicon and cursors
+   Each emoji is painted on a small canvas and used as an image, so it
+   works in every desktop browser. A cursor's click point is its centre.
+   --------------------------------------------------------------------- */
+const emojiImages = (() => {
+  const EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+  const CURSOR_SIZE = 32;   // browsers allow cursor images up to about 32px
+
+  function draw(ch, size) {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const g = c.getContext('2d');
+    g.font = `${Math.round(size * 0.8)}px ${EMOJI_FONT}`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(ch, size / 2, size * 0.53);
+    return c;
+  }
+
+  // A drawn emoji has colour; one the system lacks comes out as a grey box.
+  function canDraw(ch) {
+    const d = draw(ch, 32).getContext('2d').getImageData(0, 0, 32, 32).data;
+    for (let i = 0; i < d.length; i += 4) {
+      const hi = Math.max(d[i], d[i + 1], d[i + 2]), lo = Math.min(d[i], d[i + 1], d[i + 2]);
+      if (d[i + 3] > 0 && hi - lo > 40) return true;
+    }
+    return false;
+  }
+  const usable = ch => canDraw(ch) ? ch : EMOJI.fallback;
+
+  function cursorValue(ch) {
+    const url = scale => draw(ch, CURSOR_SIZE * scale).toDataURL('image/png');
+    const h = CURSOR_SIZE / 2;
+    const sharp = `image-set(url("${url(1)}") 1x, url("${url(2)}") 2x) ${h} ${h}, auto`;
+    return CSS.supports('cursor', sharp) ? sharp : `url("${url(1)}") ${h} ${h}, auto`;
+  }
+
+  document.getElementById('favicon').href = draw(usable(EMOJI.favicon), 64).toDataURL('image/png');
+  for (const name of ['normal', 'noodles', 'chopsticks'])
+    root.style.setProperty(`--cursor-${name}`, cursorValue(usable(EMOJI[name])));
+})();
+
+
+/* ---------------------------------------------------------------------
+   Cursor state
+     ✨ normal      moving around
+     🍜 noodles     pressing on the poem list (clicking or dragging it)
+     🥢 chopsticks  over the jellyfish, or pressing anywhere outside the list
+   --------------------------------------------------------------------- */
+const cursor = (() => {
+  const MIN_PRESS_MS = 250;   // keep the press cursor this long, so quick clicks still show it
+  let pressing = null;        // null | 'list' | 'outside'
+  let overJelly = false;
+  let pressedAt = 0, releaseTimer = 0;
+
+  function update() {
+    root.dataset.cursor =
+      pressing === 'list'                 ? 'noodles'    :
+      pressing === 'outside' || overJelly ? 'chopsticks' :
+                                            'normal';
+  }
+
+  addEventListener('pointerdown', e => {
+    if (!isMouse(e)) return;
+    clearTimeout(releaseTimer);
+    pressing = onPanel(e) ? 'list' : 'outside';
+    pressedAt = performance.now();
+    update();
+  });
+  const release = () => {
+    const wait = Math.max(0, MIN_PRESS_MS - (performance.now() - pressedAt));
+    releaseTimer = setTimeout(() => { pressing = null; update(); }, wait);
+  };
+  addEventListener('pointerup', release);
+  addEventListener('pointercancel', release);
+  addEventListener('blur', () => { pressing = null; update(); });
+
+  update();
+  return {
+    setOverJelly(over) { if (over !== overJelly) { overJelly = over; update(); } },
+  };
+})();
+
+
+/* ---------------------------------------------------------------------
+   Poem list
+   --------------------------------------------------------------------- */
 (() => {
   const list = document.getElementById('poem-list');
 
@@ -92,122 +213,178 @@ const POEMS = [
     .trim() || name;
 
   function render(names) {
-    names = names.filter(n => /\.txt$/i.test(n))
-                 .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-    list.innerHTML = '';
+    names = names
+      .filter(n => /\.txt$/i.test(n))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    list.replaceChildren();
     if (!names.length) {
       list.innerHTML = '<li class="empty">no poems yet</li>';
       return;
     }
     for (const name of names) {
-      const li = document.createElement('li');
       const a = document.createElement('a');
       a.href = `${CONTENT_DIR}/${encodeURIComponent(name)}`;
-      a.target = '_blank';
+      a.target = '_blank';                // opens the plain .txt in a new tab
       a.rel = 'noopener';
       a.textContent = titleOf(name);
+      const li = document.createElement('li');
       li.appendChild(a);
       list.appendChild(li);
     }
   }
 
-  function detectRepo() {
+  // owner.github.io/repo/ is a project site, owner.github.io/ a user site
+  function githubRepo() {
     if (GITHUB_REPO) return GITHUB_REPO;
     const host = location.hostname;
     if (!host.endsWith('.github.io')) return null;
     const owner = host.split('.')[0];
     const first = location.pathname.split('/').filter(Boolean)[0];
-    // project site: owner.github.io/repo/  -  user site: owner.github.io/
     const repo = first && !/\.html?$/i.test(first) ? first : host;
     return `${owner}/${repo}`;
   }
 
-  render(POEMS);  // show something right away
-  const repo = detectRepo();
+  render(POEMS);   // shown straight away, replaced by GitHub's list when it arrives
+
+  const repo = githubRepo();
   if (repo) {
     const ref = GITHUB_BRANCH ? `?ref=${encodeURIComponent(GITHUB_BRANCH)}` : '';
     fetch(`https://api.github.com/repos/${repo}/contents/${CONTENT_DIR}${ref}`)
       .then(r => r.ok ? r.json() : Promise.reject(r.status))
-      .then(items => { if (Array.isArray(items)) render(items.filter(i => i.type === 'file').map(i => i.name)); })
-      .catch(() => { /* keep the POEMS array */ });
+      .then(items => {
+        if (Array.isArray(items)) render(items.filter(i => i.type === 'file').map(i => i.name));
+      })
+      .catch(() => { /* keep POEMS */ });
   }
 })();
-</script>
 
-<script>
+
+/* ---------------------------------------------------------------------
+   Dragging the poem list
+   Press and move more than a few pixels to drag. A press without moving
+   is still a normal click that opens the poem.
+   --------------------------------------------------------------------- */
 (() => {
-  const cv = document.getElementById('c');
+  const THRESHOLD = 5;   // px
+  let drag = null, suppressClick = false, moved = false;
+
+  function place(x, y) {
+    x = Math.max(0, Math.min(innerWidth  - panel.offsetWidth,  x));
+    y = Math.max(0, Math.min(innerHeight - panel.offsetHeight, y));
+    panel.style.left = `${x}px`;
+    panel.style.top = `${y}px`;
+    panel.style.transform = 'none';
+    moved = true;
+  }
+
+  panel.addEventListener('dragstart', e => e.preventDefault());   // no native link dragging
+  panel.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    if (e.target === panel && e.offsetX > panel.clientWidth) return;   // on the scrollbar
+    suppressClick = false;
+    const r = panel.getBoundingClientRect();
+    drag = { id: e.pointerId, startX: e.clientX, startY: e.clientY, left: r.left, top: r.top, active: false };
+  });
+  addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.startX, dy = e.clientY - drag.startY;
+    if (!drag.active) {
+      if (Math.hypot(dx, dy) < THRESHOLD) return;
+      drag.active = true;
+      try { panel.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+    place(drag.left + dx, drag.top + dy);
+  });
+  const end = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (drag.active) suppressClick = true;   // releasing a drag shouldn't open a poem
+    drag = null;
+  };
+  addEventListener('pointerup', end);
+  addEventListener('pointercancel', end);
+  panel.addEventListener('click', e => {
+    if (suppressClick) { e.preventDefault(); e.stopPropagation(); suppressClick = false; }
+  }, true);
+
+  addEventListener('resize', () => {   // keep it on screen
+    if (moved) { const r = panel.getBoundingClientRect(); place(r.left, r.top); }
+  });
+})();
+
+
+/* ---------------------------------------------------------------------
+   The sea: jellyfish, bubbles and floating specks, drawn as characters
+   on a grid that is rebuilt every frame.
+   --------------------------------------------------------------------- */
+(() => {
+  const cv = document.getElementById('sea');
   const ctx = cv.getContext('2d');
-  // VS Code's default editor fonts: Consolas (Windows), Menlo (macOS), Droid Sans Mono (Linux)
-  const FONT = 'Consolas, Menlo, Monaco, "Droid Sans Mono", "Courier New", monospace';
-  const RAMP = ' .:-=+*#%@';          // light -> dark density ramp
-  const FRILL = '§$&%8S}{';            // texture for the frilly oral arms
+  const RAMP  = ' .:-=+*#%@';   // light -> dark density ramp
+  const FRILL = '§$&%8S}{';     // texture of the frilly arms
 
-  // ---------- colour palettes (each entry is a style id) ----------
-  // Behind the poem list, every layer switches to this palette instead.
-  const BEHIND = {
-    sage:       '#98af92',  // Sage Whisper
-    terracotta: '#cd8167',  // Terracotta
-    honey:      '#e7d487',  // Honey Wheat
-    apricot:    '#e7b487',  // Soft Apricot
-    almond:     '#c89777',  // Toasted Almond
-    lilac:      '#9799c2',  // Lilac Haze
-  };
+  // Drawing layers. Higher layers cover lower ones; 2-4 are the jellyfish.
+  const LAYER = { snow: 0, bubbles: 1, tentacles: 2, arms: 3, bell: 4 };
+
+  // ---------- colours ----------
+  // Every colour has a normal version and a "behind the list" version.
   // mix a hex colour from dark (v=0) to its full colour, then a little toward white (v=1)
-  const shade = (hex, v, aMin, aMax) => {
+  function shade(hex, v, alphaMin, alphaMax) {
     const n = parseInt(hex.slice(1), 16);
-    let r = n >> 16, g = (n >> 8) & 255, b = n & 255;
-    const dark = 0.45 + 0.55 * Math.min(1, v * 1.4);          // darker at low intensity
-    const lift = Math.max(0, v - 0.75) * 1.2;                 // brightest parts lean toward white
-    const f = ch => Math.round(Math.min(255, ch * dark + (255 - ch * dark) * lift));
-    return `rgba(${f(r)},${f(g)},${f(b)},${(aMin + (aMax - aMin) * v).toFixed(3)})`;
-  };
+    const dark = 0.45 + 0.55 * Math.min(1, v * 1.4);
+    const lift = Math.max(0, v - 0.75) * 1.2;
+    const ch = c => Math.round(Math.min(255, c * dark + (255 - c * dark) * lift));
+    return `rgba(${ch(n >> 16)},${ch((n >> 8) & 255)},${ch(n & 255)},${(alphaMin + (alphaMax - alphaMin) * v).toFixed(3)})`;
+  }
 
-  // each palette entry gets a normal colour and a "behind the list" colour
   const styles = [], behindStyles = [];
-  const pal = (fn, alt, n) => {
-    const s = styles.length;
-    for (let k = 0; k < n; k++) { const v = k / (n - 1); styles.push(fn(v)); behindStyles.push(alt(v)); }
-    return s;
-  };
-  const S_BELL = pal(v => `hsl(${312 - v * 45},${70 + v * 25}%,${28 + v * 58}%)`,
-                     v => shade(v < 0.55 ? BEHIND.lilac : BEHIND.apricot, v, 0.75, 1), 12);
-  const S_ARM  = pal(v => `hsla(${335 - v * 25},90%,${38 + v * 42}%,${0.45 + v * 0.55})`,
-                     v => shade(BEHIND.terracotta, v, 0.5, 1), 8);
-  const S_TENT = pal(v => `hsla(${190 + v * 45},90%,${45 + v * 30}%,${0.15 + v * 0.85})`,
-                     v => shade(BEHIND.sage, v, 0.15, 1), 8);
-  const S_BUB  = pal(v => `hsla(200,80%,${62 + v * 25}%,${0.25 + v * 0.5})`,
-                     v => shade(BEHIND.honey, 0.6 + v * 0.4, 0.25, 0.75), 4);
-  const S_SNOW = pal(v => `hsla(210,40%,75%,${0.07 + v * 0.18})`,
-                     v => shade(BEHIND.almond, 0.8, 0.07 + v * 0.18, 0.07 + v * 0.18), 3);
-  const BEHIND_OFFSET = styles.length;     // behind-colour of style s is s + BEHIND_OFFSET
+  function palette(steps, normal, behind) {   // returns the id of the first step
+    const first = styles.length;
+    for (let k = 0; k < steps; k++) {
+      const v = k / (steps - 1);
+      styles.push(normal(v));
+      behindStyles.push(behind(v));
+    }
+    return first;
+  }
+  const S_BELL = palette(12, v => `hsl(${312 - v * 45},${70 + v * 25}%,${28 + v * 58}%)`,
+                             v => shade(v < 0.55 ? BEHIND.lilac : BEHIND.apricot, v, 0.75, 1));
+  const S_ARM  = palette(8,  v => `hsla(${335 - v * 25},90%,${38 + v * 42}%,${0.45 + v * 0.55})`,
+                             v => shade(BEHIND.terracotta, v, 0.5, 1));
+  const S_TENT = palette(8,  v => `hsla(${190 + v * 45},90%,${45 + v * 30}%,${0.15 + v * 0.85})`,
+                             v => shade(BEHIND.sage, v, 0.15, 1));
+  const S_BUB  = palette(4,  v => `hsla(200,80%,${62 + v * 25}%,${0.25 + v * 0.5})`,
+                             v => shade(BEHIND.honey, 0.6 + v * 0.4, 0.25, 0.75));
+  const S_SNOW = palette(3,  v => `hsla(210,40%,75%,${0.07 + v * 0.18})`,
+                             v => shade(BEHIND.almond, 0.8, 0.07 + v * 0.18, 0.07 + v * 0.18));
+  const BEHIND_OFFSET = styles.length;        // behind-version of style s is s + BEHIND_OFFSET
   styles.push(...behindStyles);
   const buckets = styles.map(() => []);
 
   // ---------- grid ----------
-  let W, H, dpr, fs, cw, chh, cols, rows, N, ASPECT;
-  let chars, sty, pri;
+  let W, H, cw, chh, cols, rows, N, ASPECT;   // cw x chh = size of one character cell
+  let chars, sty, layer;                       // per cell: character, style id, layer
   let snow = [], bubbles = [];
-  const J = { x: 0, y: 0, vx: 0, vy: 0, phase: 0, boost: 0, R: 7 };
+  const J = { x: 0, y: 0, vx: 0, vy: 0, phase: 0, boost: 0, R: 7 };   // the jellyfish
 
   function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     W = innerWidth; H = innerHeight;
     cv.width = W * dpr; cv.height = H * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    fs = Math.max(9, Math.min(15, Math.round(Math.min(W / 95, H / 50))));
+    const fs = Math.max(9, Math.min(15, Math.round(Math.min(W / 95, H / 50))));
     ctx.font = `${fs}px ${FONT}`;
     ctx.textBaseline = 'top';
     cw = ctx.measureText('M').width;
     chh = Math.round(fs * 1.15);
     cols = Math.ceil(W / cw); rows = Math.ceil(H / chh);
     N = cols * rows; ASPECT = chh / cw;
-    chars = new Array(N); sty = new Int16Array(N); pri = new Int8Array(N);
+    chars = new Array(N); sty = new Int16Array(N); layer = new Int8Array(N);
+
     J.R = Math.max(5, Math.min(rows * 0.15, (cols / ASPECT) * 0.12));
     if (!J.x) { J.x = cols / 2; J.y = rows * 0.55; }
     snow = Array.from({ length: Math.floor(N / 90) }, () => ({
       x: Math.random() * cols, y: Math.random() * rows,
-      v: 0.3 + Math.random() * 0.8, p: Math.random() * 6.28, s: Math.floor(Math.random() * 3)
+      v: 0.3 + Math.random() * 0.8, p: Math.random() * 6.28, s: Math.floor(Math.random() * 3),
     }));
     bubbles = Array.from({ length: Math.max(8, Math.floor(cols / 7)) }, () => newBubble(true));
   }
@@ -215,39 +392,58 @@ const POEMS = [
   function newBubble(anywhere) {
     return {
       x: Math.random() * cols, y: anywhere ? Math.random() * rows : rows + Math.random() * 10,
-      v: 2 + Math.random() * 5, p: Math.random() * 6.28, size: Math.random()
+      v: 2 + Math.random() * 5, p: Math.random() * 6.28, size: Math.random(),
     };
   }
 
-  // cells covered by the poem panel: anything drawn there switches to the
-  // BEHIND palette, so the jellyfish looks like it swims behind the list
-  const panel = document.getElementById('poems');
-  let mx0 = 0, mx1 = -1, my0 = 0, my1 = -1;
-  function updateMask() {
+  // cells covered by the poem list (anything drawn there uses the BEHIND colours)
+  const listCells = { x0: 0, x1: -1, y0: 0, y1: -1 };
+  function updateListCells() {
     const r = panel.getBoundingClientRect();
-    mx0 = Math.floor(r.left / cw); mx1 = Math.ceil(r.right / cw) - 1;
-    my0 = Math.floor(r.top / chh); my1 = Math.ceil(r.bottom / chh) - 1;
+    listCells.x0 = Math.floor(r.left / cw); listCells.x1 = Math.ceil(r.right / cw) - 1;
+    listCells.y0 = Math.floor(r.top / chh); listCells.y1 = Math.ceil(r.bottom / chh) - 1;
   }
+  const behindList = (x, y) =>
+    x >= listCells.x0 && x <= listCells.x1 && y >= listCells.y0 && y <= listCells.y1;
 
-  function put(x, y, c, s, p) {
+  function put(x, y, ch, style, lay) {
     x = Math.round(x); y = Math.round(y);
     if (x < 0 || y < 0 || x >= cols || y >= rows) return;
-    if (x >= mx0 && x <= mx1 && y >= my0 && y <= my1) s += BEHIND_OFFSET;  // recolour behind the list
+    if (behindList(x, y)) style += BEHIND_OFFSET;
     const i = y * cols + x;
-    if (p >= pri[i]) { chars[i] = c; sty[i] = s; pri[i] = p; }
+    if (lay >= layer[i]) { chars[i] = ch; sty[i] = style; layer[i] = lay; }
   }
 
-  // ---------- input ----------
-  let ptrX = null, lastMove = -1e9;
-  addEventListener('pointermove', e => { ptrX = e.clientX / cw; lastMove = performance.now(); });
-  addEventListener('pointerdown', e => {
-    ptrX = e.clientX / cw; lastMove = performance.now();
-    J.boost = 1; J.vy -= J.R * 1.4;
+  // ---------- pointer ----------
+  // The jellyfish drifts toward the pointer while it moves (and for 4s after).
+  // A click outside the poem list makes it pulse hard and swim faster.
+  const pointer = { x: 0, y: 0, movedAt: -Infinity, hovering: false };
+  addEventListener('pointermove', e => {
+    pointer.x = e.clientX; pointer.y = e.clientY; pointer.movedAt = performance.now();
+    pointer.hovering = isMouse(e);
   });
+  addEventListener('pointerdown', e => {
+    pointer.x = e.clientX; pointer.y = e.clientY; pointer.movedAt = performance.now();
+    if (!onPanel(e)) { J.boost = 1; J.vy -= J.R * 1.4; }
+  });
+  document.addEventListener('pointerout', e => { if (!e.relatedTarget) pointer.hovering = false; });
   addEventListener('resize', resize);
 
-  // ---------- main loop ----------
-  let last = performance.now(); const t0 = last;
+  // Is the mouse over a jellyfish character? (1 cell of slack for thin tentacles;
+  // where the list covers it, the list comes first)
+  function mouseOverJelly() {
+    if (!pointer.hovering) return false;
+    const cx = Math.floor(pointer.x / cw), cy = Math.floor(pointer.y / chh);
+    if (cy < 0 || cy >= rows || behindList(cx, cy)) return false;
+    for (let x = cx - 1; x <= cx + 1; x++)
+      if (x >= 0 && x < cols && layer[cy * cols + x] >= LAYER.tentacles) return true;
+    return false;
+  }
+
+  // ---------- one frame ----------
+  let last = performance.now();
+  const t0 = last;
+
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     const t = (now - t0) / 1000;
@@ -258,34 +454,34 @@ const POEMS = [
     J.boost *= Math.exp(-2.5 * dt);
     const contract = Math.min(1, Math.pow(Math.max(0, Math.sin(J.phase)), 1.5) + J.boost * 0.8);
 
-    // swimming physics (units = cells)
+    // swimming (units = cells)
     J.vy += (-contract * 34 + 3.5) * dt * (R / 10);
     J.vy *= Math.exp(-1.5 * dt);
     J.y += J.vy * dt;
-    const guided = now - lastMove < 4000 && ptrX !== null;
-    const target = guided ? ptrX : cols / 2 + Math.sin(t * 0.11) * cols * 0.28;
-    J.vx += (target - J.x) * 0.35 * dt;
+    const following = now - pointer.movedAt < 4000;
+    const targetX = following ? pointer.x / cw : cols / 2 + Math.sin(t * 0.11) * cols * 0.28;
+    J.vx += (targetX - J.x) * 0.35 * dt;
     J.vx *= Math.exp(-1.2 * dt);
-    const lean = Math.max(-6, Math.min(6, J.vx));
     J.x += J.vx * dt;
+    const lean = Math.max(-6, Math.min(6, J.vx));   // tentacles trail behind sideways motion
 
     const tentLen = R * 4.2;
-    if (J.y + R * 0.4 + tentLen < -1) { J.y = rows + R + 1; }   // wrap to bottom
+    if (J.y + R * 0.4 + tentLen < -1) J.y = rows + R + 1;   // swam off the top: come back from below
     if (J.y > rows + R + 2) J.y = rows + R + 2;
 
-    // bell shape for this frame
+    // bell shape this frame
     const rx = R * ASPECT * (1.02 - 0.14 * contract);
     const ry = R * (1.2 + 0.15 * contract);
-    const flare = 0.35 - 0.95 * contract;  // bottom of bell flares out, then pinches in
+    const flare = 0.35 - 0.95 * contract;   // the rim flares out, then pinches in
 
-    chars.fill(''); pri.fill(-1);
-    updateMask();
+    chars.fill(''); layer.fill(-1);
+    updateListCells();
 
-    // marine snow (background)
+    // floating specks
     for (const p of snow) {
       p.y += p.v * dt * 0.6; p.x += Math.sin(t * 0.5 + p.p) * dt * 0.4;
       if (p.y > rows) { p.y = -1; p.x = Math.random() * cols; }
-      put(p.x, p.y, p.s === 2 ? ',' : '.', S_SNOW + p.s, 0);
+      put(p.x, p.y, p.s === 2 ? ',' : '.', S_SNOW + p.s, LAYER.snow);
     }
 
     // rising bubbles
@@ -293,100 +489,95 @@ const POEMS = [
       const b = bubbles[i];
       b.y -= b.v * dt; b.x += Math.sin(t * 2 + b.p) * dt * 1.2;
       if (b.y < -2) bubbles[i] = newBubble(false);
-      const c = b.size > 0.85 ? 'O' : b.size > 0.55 ? 'o' : b.size > 0.3 ? '°' : '.';
-      put(b.x, b.y, c, S_BUB + Math.min(3, Math.floor(b.size * 4)), 1);
+      const ch = b.size > 0.85 ? 'O' : b.size > 0.55 ? 'o' : b.size > 0.3 ? '°' : '.';
+      put(b.x, b.y, ch, S_BUB + Math.min(3, Math.floor(b.size * 4)), LAYER.bubbles);
     }
 
-    // thin trailing tentacles
-    const NT = 11;
-    for (let i = 0; i < NT; i++) {
-      const u = -0.92 + 1.84 * i / (NT - 1);
+    // thin tentacles: each segment picks | / \ from its direction
+    const TENTACLES = 11;
+    for (let i = 0; i < TENTACLES; i++) {
+      const u = -0.92 + 1.84 * i / (TENTACLES - 1);
       const baseX = J.x + u * rx * 0.95;
       const baseY = J.y + ry * (0.3 + 0.06 * Math.sin(u * 11 - t * 2.5));
-      const L = tentLen * (0.7 + 0.3 * Math.sin(i * 2.1) ** 2);
+      const len = tentLen * (0.7 + 0.3 * Math.sin(i * 2.1) ** 2);
       const xAt = k => baseX + u * k * 0.25 * (1 - 0.4 * contract)
         + Math.sin(t * 1.7 + i * 1.9 - k * 0.22) * (0.3 + k * 0.09) * ASPECT * 0.5
         - lean * k * 0.035;
       let prev = xAt(0);
-      for (let k = 1; k <= L; k++) {
+      for (let k = 1; k <= len; k++) {
         const px = xAt(k), py = baseY + k;
-        const f = 1 - k / L, dx = px - prev;
-        let c;
-        if (f < 0.07) c = '.';
-        else if (Math.abs(dx) < 0.35) c = f < 0.3 ? ':' : '|';
-        else c = dx > 0 ? '\\' : '/';
-        const s = S_TENT + Math.min(7, Math.floor(f * 8));
-        if (Math.abs(dx) > 1.1) {           // bridge big horizontal jumps
-          const st = Math.sign(dx);
-          for (let xx = Math.round(prev) + st; xx !== Math.round(px); xx += st) put(xx, py - 0.5, '_', s, 2);
+        const fade = 1 - k / len, dx = px - prev;
+        const ch = fade < 0.07 ? '.'
+                 : Math.abs(dx) < 0.35 ? (fade < 0.3 ? ':' : '|')
+                 : dx > 0 ? '\\' : '/';
+        const style = S_TENT + Math.min(7, Math.floor(fade * 8));
+        if (Math.abs(dx) > 1.1) {   // bridge big sideways jumps
+          const step = Math.sign(dx);
+          for (let x = Math.round(prev) + step; x !== Math.round(px); x += step)
+            put(x, py - 0.5, '_', style, LAYER.tentacles);
         }
-        put(px, py, c, s, 2);
+        put(px, py, ch, style, LAYER.tentacles);
         prev = px;
       }
     }
 
-    // frilly oral arms
+    // frilly arms in the middle
     const ARMS = [-0.3, -0.1, 0.1, 0.3];
-    const La = tentLen * 0.55;
+    const armLen = tentLen * 0.55;
     ARMS.forEach((u, a) => {
-      for (let k = 0; k <= La; k++) {
+      for (let k = 0; k <= armLen; k++) {
         const px = J.x + u * rx * 0.6
           + Math.sin(t * 1.2 + a * 2.3 - k * 0.18) * (0.5 + k * 0.12) * ASPECT * 0.45
           - lean * k * 0.03;
         const py = J.y + ry * 0.15 + k;
-        const f = 1 - k / La;
-        const w = (1.5 * f + 0.4) * ASPECT * 0.5;
-        const xl = Math.round(px - w), xr = Math.round(px + w);
-        for (let xx = xl; xx <= xr; xx++) {
-          let c;
-          if (xx === xl && xl !== xr) c = '(';
-          else if (xx === xr && xl !== xr) c = ')';
-          else c = FRILL[Math.abs((xx * 7 + k * 13 + Math.floor(t * 4 + a)) | 0) % FRILL.length];
-          const centre = 1 - Math.abs(xx - px) / (w + 0.5);
-          put(xx, py, c, S_ARM + Math.min(7, Math.floor((0.35 * f + 0.65 * centre) * 8)), 3);
+        const fade = 1 - k / armLen;
+        const halfW = (1.5 * fade + 0.4) * ASPECT * 0.5;
+        const xl = Math.round(px - halfW), xr = Math.round(px + halfW);
+        for (let x = xl; x <= xr; x++) {
+          const ch = x === xl && xl !== xr ? '('
+                   : x === xr && xl !== xr ? ')'
+                   : FRILL[Math.abs((x * 7 + k * 13 + Math.floor(t * 4 + a)) | 0) % FRILL.length];
+          const centre = 1 - Math.abs(x - px) / (halfW + 0.5);
+          put(x, py, ch, S_ARM + Math.min(7, Math.floor((0.35 * fade + 0.65 * centre) * 8)), LAYER.arms);
         }
       }
     });
 
-    // the bell (density-shaded dome)
+    // the bell: a dome shaded with the density ramp
     const y0 = Math.floor(J.y - ry - 1), y1 = Math.ceil(J.y + ry * 0.6);
-    const xr = rx * 1.45;
-    for (let y = y0; y <= y1; y++) {
-      if (y < 0 || y >= rows) continue;
-      for (let x = Math.floor(J.x - xr); x <= Math.ceil(J.x + xr); x++) {
-        if (x < 0 || x >= cols) continue;
+    const reach = rx * 1.45;
+    for (let y = Math.max(0, y0); y <= Math.min(rows - 1, y1); y++) {
+      for (let x = Math.max(0, Math.floor(J.x - reach)); x <= Math.min(cols - 1, Math.ceil(J.x + reach)); x++) {
         const nx = (x - J.x) / rx, ny = (y - J.y) / ry;
-        const edge = 0.28 + 0.06 * Math.sin(nx * 11 - t * 2.5) + 0.1 * contract;  // scalloped rim
+        const edge = 0.28 + 0.06 * Math.sin(nx * 11 - t * 2.5) + 0.1 * contract;   // scalloped rim
         if (ny > edge) continue;
-        let d;
-        if (ny < 0) d = nx * nx + ny * ny;
-        else { const w = 1 + flare * ny; d = (nx / w) ** 2; }
+        const d = ny < 0 ? nx * nx + ny * ny : (nx / (1 + flare * ny)) ** 2;
         if (d > 1) continue;
         const r = Math.sqrt(d);
-        let I = 0.15 + 0.3 * (1 - r);                                    // body
-        I += 0.6 * Math.pow(r, 6) * (ny < 0 ? 1 : 0.6);                  // glowing rim
-        I += 0.4 * Math.max(0, -nx * 0.5 - ny * 0.85) * Math.sqrt(Math.max(0, 1 - d)); // highlight
-        const ang = Math.atan2(nx, ny + 1.15);
-        I += 0.18 * Math.pow(Math.abs(Math.cos(ang * 9)), 12);          // radial ribs
-        if (ny < 0.1) {
+        let I = 0.15 + 0.3 * (1 - r);                                                   // body
+        I += 0.6 * Math.pow(r, 6) * (ny < 0 ? 1 : 0.6);                                 // glowing rim
+        I += 0.4 * Math.max(0, -nx * 0.5 - ny * 0.85) * Math.sqrt(Math.max(0, 1 - d));  // highlight
+        I += 0.18 * Math.pow(Math.abs(Math.cos(Math.atan2(nx, ny + 1.15) * 9)), 12);    // ribs
+        if (ny < 0.1) {                                                                 // inner loops
           const ga = Math.atan2(ny + 0.05, nx);
-          I += 0.5 * Math.exp(-((r - 0.42) ** 2) / 0.006) * (0.5 + 0.5 * Math.cos(ga * 4 + t * 0.3)); // gonads
+          I += 0.5 * Math.exp(-((r - 0.42) ** 2) / 0.006) * (0.5 + 0.5 * Math.cos(ga * 4 + t * 0.3));
         }
-        if (ny > edge - 0.12) I += 0.3;                                  // skirt edge
+        if (ny > edge - 0.12) I += 0.3;                                                 // skirt edge
         I = Math.min(1, I);
-        put(x, y, RAMP[1 + Math.floor(I * (RAMP.length - 2))], S_BELL + Math.min(11, Math.floor(I * 12)), 4);
+        put(x, y, RAMP[1 + Math.floor(I * (RAMP.length - 2))], S_BELL + Math.min(11, Math.floor(I * 12)), LAYER.bell);
       }
     }
 
-    // ---------- render ----------
+    cursor.setOverJelly(mouseOverJelly());
+
+    // paint: one fillStyle change per colour
     ctx.clearRect(0, 0, W, H);
     for (const b of buckets) b.length = 0;
     for (let i = 0; i < N; i++) if (chars[i]) buckets[sty[i]].push(i);
     for (let s = 0; s < buckets.length; s++) {
-      const b = buckets[s];
-      if (!b.length) continue;
+      if (!buckets[s].length) continue;
       ctx.fillStyle = styles[s];
-      for (const i of b) ctx.fillText(chars[i], (i % cols) * cw, ((i / cols) | 0) * chh);
+      for (const i of buckets[s]) ctx.fillText(chars[i], (i % cols) * cw, ((i / cols) | 0) * chh);
     }
     requestAnimationFrame(frame);
   }
