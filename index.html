@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ASCII Jellyfish</title>
+<style>
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: radial-gradient(ellipse at 50% -10%, #0d2f52 0%, #04121f 55%, #01060c 100%);
+  }
+  canvas {
+    display: block; width: 100vw; height: 100vh;
+    filter: drop-shadow(0 0 5px rgba(170, 150, 255, .35));
+  }
+  .hint {
+    position: fixed; left: 16px; bottom: 12px;
+    font: 12px/1.4 Consolas, Menlo, Monaco, "Droid Sans Mono", "Courier New", monospace;
+    color: rgba(160, 200, 255, .45);
+    user-select: none; pointer-events: none;
+  }
+
+  /* ---------- poem list ---------- */
+  #poems {
+    position: fixed; left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(420px, 82vw); max-height: 60vh;
+    box-sizing: border-box; padding: 16px 18px;
+    overflow-y: auto; overscroll-behavior: contain;
+    background: transparent;
+    border: none;
+    border-radius: 10px;
+    font: 15px/1.6 Consolas, Menlo, Monaco, "Droid Sans Mono", "Courier New", monospace;
+    /* subtle scrollbar */
+    scrollbar-width: thin;
+    scrollbar-color: rgba(170, 150, 255, .28) transparent;
+  }
+  #poems::-webkit-scrollbar { width: 6px; }
+  #poems::-webkit-scrollbar-track { background: transparent; }
+  #poems::-webkit-scrollbar-thumb { background: rgba(170, 150, 255, .28); border-radius: 3px; }
+  #poems::-webkit-scrollbar-thumb:hover { background: rgba(170, 150, 255, .45); }
+  #poems ul { list-style: none; margin: 0; padding: 0; }
+  #poems a {
+    display: block; padding: 4px 8px; border-radius: 5px;
+    color: hsl(300, 70%, 80%); text-decoration: none;
+    /* dark halo keeps the titles readable while the jellyfish passes behind */
+    text-shadow: 0 0 2px #01060c, 0 0 5px #01060c, 0 0 10px #01060c;
+    transition: color .2s, background .2s;
+  }
+  #poems a::before { content: "> "; opacity: .35; }
+  #poems a:hover, #poems a:focus-visible {
+    color: #fff; background: rgba(170, 150, 255, .12); outline: none;
+  }
+  #poems .empty { color: rgba(160, 200, 255, .45); padding: 4px 8px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<nav id="poems" aria-label="Poems"><ul id="poem-list"></ul></nav>
+
+<script>
+/* =====================================================================
+   POEM LIST
+   - On GitHub Pages (*.github.io) the list is read automatically from
+     the /content folder of your repo, so adding a new .txt file there is
+     all you need to do.
+   - Anywhere else (opening the file locally, a custom domain without
+     GITHUB_REPO set) or if GitHub can't be reached, the POEMS array
+     below is used instead.
+   - Titles come from file names: "3_bluetooth_people.txt" -> "bluetooth people".
+     The leading number only sets the order.
+   ===================================================================== */
+const CONTENT_DIR   = 'content';
+const GITHUB_REPO   = '';   // optional, e.g. 'your-name/your-repo' (needed for a custom domain)
+const GITHUB_BRANCH = '';   // optional, the branch Pages publishes from if it's not the default one
+const POEMS = [
+  '1_can_we_play_a_game.txt',
+  '2_kids.txt',
+  '3_bluetooth_people.txt',
+  '4_its_ok.txt',
+  '5_a_bet.txt',
+  '6_not.txt',
+];
+
+(() => {
+  const list = document.getElementById('poem-list');
+
+  const titleOf = name => name
+    .replace(/\.txt$/i, '')
+    .replace(/^\d+[_\-\s.]*/, '')
+    .replace(/[_-]+/g, ' ')
+    .trim() || name;
+
+  function render(names) {
+    names = names.filter(n => /\.txt$/i.test(n))
+                 .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    list.innerHTML = '';
+    if (!names.length) {
+      list.innerHTML = '<li class="empty">no poems yet</li>';
+      return;
+    }
+    for (const name of names) {
+      const li = document.createElement('li');
+      const a = document.createElement('a');
+      a.href = `${CONTENT_DIR}/${encodeURIComponent(name)}`;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.textContent = titleOf(name);
+      li.appendChild(a);
+      list.appendChild(li);
+    }
+  }
+
+  function detectRepo() {
+    if (GITHUB_REPO) return GITHUB_REPO;
+    const host = location.hostname;
+    if (!host.endsWith('.github.io')) return null;
+    const owner = host.split('.')[0];
+    const first = location.pathname.split('/').filter(Boolean)[0];
+    // project site: owner.github.io/repo/  -  user site: owner.github.io/
+    const repo = first && !/\.html?$/i.test(first) ? first : host;
+    return `${owner}/${repo}`;
+  }
+
+  render(POEMS);  // show something right away
+  const repo = detectRepo();
+  if (repo) {
+    const ref = GITHUB_BRANCH ? `?ref=${encodeURIComponent(GITHUB_BRANCH)}` : '';
+    fetch(`https://api.github.com/repos/${repo}/contents/${CONTENT_DIR}${ref}`)
+      .then(r => r.ok ? r.json() : Promise.reject(r.status))
+      .then(items => { if (Array.isArray(items)) render(items.filter(i => i.type === 'file').map(i => i.name)); })
+      .catch(() => { /* keep the POEMS array */ });
+  }
+})();
+</script>
+
+<script>
+(() => {
+  const cv = document.getElementById('c');
+  const ctx = cv.getContext('2d');
+  // VS Code's default editor fonts: Consolas (Windows), Menlo (macOS), Droid Sans Mono (Linux)
+  const FONT = 'Consolas, Menlo, Monaco, "Droid Sans Mono", "Courier New", monospace';
+  const RAMP = ' .:-=+*#%@';          // light -> dark density ramp
+  const FRILL = '§$&%8S}{';            // texture for the frilly oral arms
+
+  // ---------- colour palettes (each entry is a style id) ----------
+  // Behind the poem list, every layer switches to this palette instead.
+  const BEHIND = {
+    sage:       '#98af92',  // Sage Whisper
+    terracotta: '#cd8167',  // Terracotta
+    honey:      '#e7d487',  // Honey Wheat
+    apricot:    '#e7b487',  // Soft Apricot
+    almond:     '#c89777',  // Toasted Almond
+    lilac:      '#9799c2',  // Lilac Haze
+  };
+  // mix a hex colour from dark (v=0) to its full colour, then a little toward white (v=1)
+  const shade = (hex, v, aMin, aMax) => {
+    const n = parseInt(hex.slice(1), 16);
+    let r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+    const dark = 0.45 + 0.55 * Math.min(1, v * 1.4);          // darker at low intensity
+    const lift = Math.max(0, v - 0.75) * 1.2;                 // brightest parts lean toward white
+    const f = ch => Math.round(Math.min(255, ch * dark + (255 - ch * dark) * lift));
+    return `rgba(${f(r)},${f(g)},${f(b)},${(aMin + (aMax - aMin) * v).toFixed(3)})`;
+  };
+
+  // each palette entry gets a normal colour and a "behind the list" colour
+  const styles = [], behindStyles = [];
+  const pal = (fn, alt, n) => {
+    const s = styles.length;
+    for (let k = 0; k < n; k++) { const v = k / (n - 1); styles.push(fn(v)); behindStyles.push(alt(v)); }
+    return s;
+  };
+  const S_BELL = pal(v => `hsl(${312 - v * 45},${70 + v * 25}%,${28 + v * 58}%)`,
+                     v => shade(v < 0.55 ? BEHIND.lilac : BEHIND.apricot, v, 0.75, 1), 12);
+  const S_ARM  = pal(v => `hsla(${335 - v * 25},90%,${38 + v * 42}%,${0.45 + v * 0.55})`,
+                     v => shade(BEHIND.terracotta, v, 0.5, 1), 8);
+  const S_TENT = pal(v => `hsla(${190 + v * 45},90%,${45 + v * 30}%,${0.15 + v * 0.85})`,
+                     v => shade(BEHIND.sage, v, 0.15, 1), 8);
+  const S_BUB  = pal(v => `hsla(200,80%,${62 + v * 25}%,${0.25 + v * 0.5})`,
+                     v => shade(BEHIND.honey, 0.6 + v * 0.4, 0.25, 0.75), 4);
+  const S_SNOW = pal(v => `hsla(210,40%,75%,${0.07 + v * 0.18})`,
+                     v => shade(BEHIND.almond, 0.8, 0.07 + v * 0.18, 0.07 + v * 0.18), 3);
+  const BEHIND_OFFSET = styles.length;     // behind-colour of style s is s + BEHIND_OFFSET
+  styles.push(...behindStyles);
+  const buckets = styles.map(() => []);
+
+  // ---------- grid ----------
+  let W, H, dpr, fs, cw, chh, cols, rows, N, ASPECT;
+  let chars, sty, pri;
+  let snow = [], bubbles = [];
+  const J = { x: 0, y: 0, vx: 0, vy: 0, phase: 0, boost: 0, R: 7 };
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = innerWidth; H = innerHeight;
+    cv.width = W * dpr; cv.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    fs = Math.max(9, Math.min(15, Math.round(Math.min(W / 95, H / 50))));
+    ctx.font = `${fs}px ${FONT}`;
+    ctx.textBaseline = 'top';
+    cw = ctx.measureText('M').width;
+    chh = Math.round(fs * 1.15);
+    cols = Math.ceil(W / cw); rows = Math.ceil(H / chh);
+    N = cols * rows; ASPECT = chh / cw;
+    chars = new Array(N); sty = new Int16Array(N); pri = new Int8Array(N);
+    J.R = Math.max(5, Math.min(rows * 0.15, (cols / ASPECT) * 0.12));
+    if (!J.x) { J.x = cols / 2; J.y = rows * 0.55; }
+    snow = Array.from({ length: Math.floor(N / 90) }, () => ({
+      x: Math.random() * cols, y: Math.random() * rows,
+      v: 0.3 + Math.random() * 0.8, p: Math.random() * 6.28, s: Math.floor(Math.random() * 3)
+    }));
+    bubbles = Array.from({ length: Math.max(8, Math.floor(cols / 7)) }, () => newBubble(true));
+  }
+
+  function newBubble(anywhere) {
+    return {
+      x: Math.random() * cols, y: anywhere ? Math.random() * rows : rows + Math.random() * 10,
+      v: 2 + Math.random() * 5, p: Math.random() * 6.28, size: Math.random()
+    };
+  }
+
+  // cells covered by the poem panel: anything drawn there switches to the
+  // BEHIND palette, so the jellyfish looks like it swims behind the list
+  const panel = document.getElementById('poems');
+  let mx0 = 0, mx1 = -1, my0 = 0, my1 = -1;
+  function updateMask() {
+    const r = panel.getBoundingClientRect();
+    mx0 = Math.floor(r.left / cw); mx1 = Math.ceil(r.right / cw) - 1;
+    my0 = Math.floor(r.top / chh); my1 = Math.ceil(r.bottom / chh) - 1;
+  }
+
+  function put(x, y, c, s, p) {
+    x = Math.round(x); y = Math.round(y);
+    if (x < 0 || y < 0 || x >= cols || y >= rows) return;
+    if (x >= mx0 && x <= mx1 && y >= my0 && y <= my1) s += BEHIND_OFFSET;  // recolour behind the list
+    const i = y * cols + x;
+    if (p >= pri[i]) { chars[i] = c; sty[i] = s; pri[i] = p; }
+  }
+
+  // ---------- input ----------
+  let ptrX = null, lastMove = -1e9;
+  addEventListener('pointermove', e => { ptrX = e.clientX / cw; lastMove = performance.now(); });
+  addEventListener('pointerdown', e => {
+    ptrX = e.clientX / cw; lastMove = performance.now();
+    J.boost = 1; J.vy -= J.R * 1.4;
+  });
+  addEventListener('resize', resize);
+
+  // ---------- main loop ----------
+  let last = performance.now(); const t0 = last;
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const t = (now - t0) / 1000;
+    const R = J.R;
+
+    // pulse: contraction is the sharp part of the cycle
+    J.phase += dt * 1.7;
+    J.boost *= Math.exp(-2.5 * dt);
+    const contract = Math.min(1, Math.pow(Math.max(0, Math.sin(J.phase)), 1.5) + J.boost * 0.8);
+
+    // swimming physics (units = cells)
+    J.vy += (-contract * 34 + 3.5) * dt * (R / 10);
+    J.vy *= Math.exp(-1.5 * dt);
+    J.y += J.vy * dt;
+    const guided = now - lastMove < 4000 && ptrX !== null;
+    const target = guided ? ptrX : cols / 2 + Math.sin(t * 0.11) * cols * 0.28;
+    J.vx += (target - J.x) * 0.35 * dt;
+    J.vx *= Math.exp(-1.2 * dt);
+    const lean = Math.max(-6, Math.min(6, J.vx));
+    J.x += J.vx * dt;
+
+    const tentLen = R * 4.2;
+    if (J.y + R * 0.4 + tentLen < -1) { J.y = rows + R + 1; }   // wrap to bottom
+    if (J.y > rows + R + 2) J.y = rows + R + 2;
+
+    // bell shape for this frame
+    const rx = R * ASPECT * (1.02 - 0.14 * contract);
+    const ry = R * (1.2 + 0.15 * contract);
+    const flare = 0.35 - 0.95 * contract;  // bottom of bell flares out, then pinches in
+
+    chars.fill(''); pri.fill(-1);
+    updateMask();
+
+    // marine snow (background)
+    for (const p of snow) {
+      p.y += p.v * dt * 0.6; p.x += Math.sin(t * 0.5 + p.p) * dt * 0.4;
+      if (p.y > rows) { p.y = -1; p.x = Math.random() * cols; }
+      put(p.x, p.y, p.s === 2 ? ',' : '.', S_SNOW + p.s, 0);
+    }
+
+    // rising bubbles
+    for (let i = 0; i < bubbles.length; i++) {
+      const b = bubbles[i];
+      b.y -= b.v * dt; b.x += Math.sin(t * 2 + b.p) * dt * 1.2;
+      if (b.y < -2) bubbles[i] = newBubble(false);
+      const c = b.size > 0.85 ? 'O' : b.size > 0.55 ? 'o' : b.size > 0.3 ? '°' : '.';
+      put(b.x, b.y, c, S_BUB + Math.min(3, Math.floor(b.size * 4)), 1);
+    }
+
+    // thin trailing tentacles
+    const NT = 11;
+    for (let i = 0; i < NT; i++) {
+      const u = -0.92 + 1.84 * i / (NT - 1);
+      const baseX = J.x + u * rx * 0.95;
+      const baseY = J.y + ry * (0.3 + 0.06 * Math.sin(u * 11 - t * 2.5));
+      const L = tentLen * (0.7 + 0.3 * Math.sin(i * 2.1) ** 2);
+      const xAt = k => baseX + u * k * 0.25 * (1 - 0.4 * contract)
+        + Math.sin(t * 1.7 + i * 1.9 - k * 0.22) * (0.3 + k * 0.09) * ASPECT * 0.5
+        - lean * k * 0.035;
+      let prev = xAt(0);
+      for (let k = 1; k <= L; k++) {
+        const px = xAt(k), py = baseY + k;
+        const f = 1 - k / L, dx = px - prev;
+        let c;
+        if (f < 0.07) c = '.';
+        else if (Math.abs(dx) < 0.35) c = f < 0.3 ? ':' : '|';
+        else c = dx > 0 ? '\\' : '/';
+        const s = S_TENT + Math.min(7, Math.floor(f * 8));
+        if (Math.abs(dx) > 1.1) {           // bridge big horizontal jumps
+          const st = Math.sign(dx);
+          for (let xx = Math.round(prev) + st; xx !== Math.round(px); xx += st) put(xx, py - 0.5, '_', s, 2);
+        }
+        put(px, py, c, s, 2);
+        prev = px;
+      }
+    }
+
+    // frilly oral arms
+    const ARMS = [-0.3, -0.1, 0.1, 0.3];
+    const La = tentLen * 0.55;
+    ARMS.forEach((u, a) => {
+      for (let k = 0; k <= La; k++) {
+        const px = J.x + u * rx * 0.6
+          + Math.sin(t * 1.2 + a * 2.3 - k * 0.18) * (0.5 + k * 0.12) * ASPECT * 0.45
+          - lean * k * 0.03;
+        const py = J.y + ry * 0.15 + k;
+        const f = 1 - k / La;
+        const w = (1.5 * f + 0.4) * ASPECT * 0.5;
+        const xl = Math.round(px - w), xr = Math.round(px + w);
+        for (let xx = xl; xx <= xr; xx++) {
+          let c;
+          if (xx === xl && xl !== xr) c = '(';
+          else if (xx === xr && xl !== xr) c = ')';
+          else c = FRILL[Math.abs((xx * 7 + k * 13 + Math.floor(t * 4 + a)) | 0) % FRILL.length];
+          const centre = 1 - Math.abs(xx - px) / (w + 0.5);
+          put(xx, py, c, S_ARM + Math.min(7, Math.floor((0.35 * f + 0.65 * centre) * 8)), 3);
+        }
+      }
+    });
+
+    // the bell (density-shaded dome)
+    const y0 = Math.floor(J.y - ry - 1), y1 = Math.ceil(J.y + ry * 0.6);
+    const xr = rx * 1.45;
+    for (let y = y0; y <= y1; y++) {
+      if (y < 0 || y >= rows) continue;
+      for (let x = Math.floor(J.x - xr); x <= Math.ceil(J.x + xr); x++) {
+        if (x < 0 || x >= cols) continue;
+        const nx = (x - J.x) / rx, ny = (y - J.y) / ry;
+        const edge = 0.28 + 0.06 * Math.sin(nx * 11 - t * 2.5) + 0.1 * contract;  // scalloped rim
+        if (ny > edge) continue;
+        let d;
+        if (ny < 0) d = nx * nx + ny * ny;
+        else { const w = 1 + flare * ny; d = (nx / w) ** 2; }
+        if (d > 1) continue;
+        const r = Math.sqrt(d);
+        let I = 0.15 + 0.3 * (1 - r);                                    // body
+        I += 0.6 * Math.pow(r, 6) * (ny < 0 ? 1 : 0.6);                  // glowing rim
+        I += 0.4 * Math.max(0, -nx * 0.5 - ny * 0.85) * Math.sqrt(Math.max(0, 1 - d)); // highlight
+        const ang = Math.atan2(nx, ny + 1.15);
+        I += 0.18 * Math.pow(Math.abs(Math.cos(ang * 9)), 12);          // radial ribs
+        if (ny < 0.1) {
+          const ga = Math.atan2(ny + 0.05, nx);
+          I += 0.5 * Math.exp(-((r - 0.42) ** 2) / 0.006) * (0.5 + 0.5 * Math.cos(ga * 4 + t * 0.3)); // gonads
+        }
+        if (ny > edge - 0.12) I += 0.3;                                  // skirt edge
+        I = Math.min(1, I);
+        put(x, y, RAMP[1 + Math.floor(I * (RAMP.length - 2))], S_BELL + Math.min(11, Math.floor(I * 12)), 4);
+      }
+    }
+
+    // ---------- render ----------
+    ctx.clearRect(0, 0, W, H);
+    for (const b of buckets) b.length = 0;
+    for (let i = 0; i < N; i++) if (chars[i]) buckets[sty[i]].push(i);
+    for (let s = 0; s < buckets.length; s++) {
+      const b = buckets[s];
+      if (!b.length) continue;
+      ctx.fillStyle = styles[s];
+      for (const i of b) ctx.fillText(chars[i], (i % cols) * cw, ((i / cols) | 0) * chh);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
